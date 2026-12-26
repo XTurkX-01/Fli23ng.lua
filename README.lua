@@ -72,7 +72,8 @@ local marker = make("Part", {Shape = Enum.PartType.Ball, Size = Vector3.new(2, 2
 
 --== DURUM ==--
 local S = {mode = "Oto", target = nil, pos = nil, flingPower = 12000, flingCarPower = 14000, flingLift = 120,
-	loopSpeed = 600, loopPower = 200, flingOn = false, loopOn = false, lock = false, autoTarget = false, tpOffset = 8}
+	loopSpeed = 600, loopPower = 200, flingOn = false, loopOn = false, lock = false, autoTarget = false, tpOffset = 8,
+	car = nil, contact = true}
 local tlp = {on = false}
 local holdCar = false
 local holdPart, holdCF, hoverPart, hoverCF
@@ -94,6 +95,7 @@ local function resolveMover(mode)
 	if mode == "Karakter" then return hrp(), false end
 	if mode == "Araç" then
 		if s then return s.AssemblyRootPart or s, true end
+		if S.car and S.car.Parent then return S.car, true end
 		return nil, false
 	end
 	if s then return s.AssemblyRootPart or s, true end
@@ -440,6 +442,31 @@ local function upright(m)
 	m.CFrame = CFrame.lookAt(m.Position, m.Position + flat.Unit)
 end
 
+local function carName()
+	if S.car and S.car.Parent then
+		local model = S.car:FindFirstAncestorOfClass("Model")
+		return model and model.Name or S.car.Name
+	end
+	return nil
+end
+
+local function contactFling(m, power)
+	if not S.contact then return end
+	local pos = m.Position
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and isAlive(p) then
+			local c = p.Character
+			local ph = c and c:FindFirstChild("HumanoidRootPart")
+			if ph and (ph.Position - pos).Magnitude < 14 then
+				local dir = ph.Position - pos
+				if dir.Magnitude < 1 then dir = Vector3.new(0, 1, 0) end
+				ph.AssemblyLinearVelocity = dir.Unit * power * 0.9 + Vector3.new(0, math.max(90, power * 0.3), 0)
+				ph.AssemblyAngularVelocity = Vector3.new(math.random(-40, 40), math.random(-40, 40), math.random(-40, 40))
+			end
+		end
+	end
+end
+
 local function stopMove()
 	local m = resolveMover("Karakter")
 	if m then m.AssemblyLinearVelocity = Vector3.zero end
@@ -468,7 +495,7 @@ end
 local function burst(power, lift, dur)
 	local m, veh = resolveMover()
 	if not m then
-		report("Hareket edecek araç/karakter yok (mod: " .. S.mode .. ")")
+		report("Hareket edecek araç/karakter yok (arabaya bir kez bin)")
 		return
 	end
 	local d = flingDir(m)
@@ -497,6 +524,7 @@ local function burst(power, lift, dur)
 				mm.AssemblyLinearVelocity = vec
 			end
 			mm.AssemblyAngularVelocity = Vector3.zero
+			if vv then contactFling(mm, power) end
 		end
 		if not veh then setStand(false) end
 		if veh then freeze() end
@@ -507,7 +535,7 @@ end
 local function teleportToTarget()
 	local m = resolveMover("Araç")
 	if not m then
-		report("Araçta değilsin")
+		report("Araç yok (arabaya bir kez bin)")
 		return false
 	end
 	local tp = targetPos()
@@ -527,10 +555,10 @@ local function teleportToTarget()
 	return true
 end
 
-local tFling, tLoop, tLock, tHold, tTlp, tFlipA, tFlipB
+local tFling, tLoop, tLock, tHold, tTlp, tFlipA, tFlipB, tContact
 
 --== ARAÇ TLP ==--
-addLabel("Araç TLP", "Araçla hedefe ışınlanır ve fırlatır. Mod otomatik olarak Araç yapılır.")
+addLabel("Araç TLP", "Araçla hedefe ışınlanır ve fırlatır. Araçta olmasan da hafızadaki arabayı kullanır.")
 addButton("Araç TLP", "Hedefe ışınlan", function()
 	setMode("Araç")
 	teleportToTarget()
@@ -571,11 +599,19 @@ addButton("Araç TLP", "En yakın oyuncuya ışınlan", function()
 		teleportToTarget()
 	end
 end)
+addButton("Araç TLP", "Aracın yanına ışınlan", function()
+	local c = S.car
+	local m = hrp()
+	if c and c.Parent and m then
+		m.CFrame = c.CFrame * CFrame.new(0, 3, 6)
+	end
+end)
 addButton("Araç TLP", "Hedefi temizle", function() setTarget(nil) end)
 
 --== ARAÇ FLING ==--
-addLabel("Araç Fling", "Araçta seçili hedefe doğru fırlatır. Araç fırladıktan sonra yerinde kilitlenir.")
+addLabel("Araç Fling", "Araçta olmasan da hafızadaki arabayı fırlatır. Bir kez binmen yeterli.")
 addModeRow("Araç Fling")
+local carLabel = addLabel("Araç Fling", "Araç: yok")
 addButton("Araç Fling", "ARACI FIRLAT (tek atış)", function() burst(S.flingCarPower, S.flingLift) end)
 addButton("Araç Fling", "KARAKTERİ FIRLAT (tek atış)", function() burst(S.flingPower, S.flingLift) end)
 tFling = addToggle("Araç Fling", "Sürekli fling", function(on)
@@ -583,12 +619,25 @@ tFling = addToggle("Araç Fling", "Sürekli fling", function(on)
 	if on then standForMove() else stopMove() end
 end)
 tFlipA = addToggle("Araç Fling", "Takla önleyici", function(on) noFlip = on end, true)
+tContact = addToggle("Araç Fling", "Temas fırlatma", function(on) S.contact = on end, true)
 addSlider("Araç Fling", "Araç güç", 1000, 80000, S.flingCarPower, function(v) S.flingCarPower = v end)
 addSlider("Araç Fling", "Karakter güç", 1000, 80000, S.flingPower, function(v) S.flingPower = v end)
 addSlider("Araç Fling", "Yukarı itiş", 0, 2000, S.flingLift, function(v) S.flingLift = v end)
 addButton("Araç Fling", "Hareketi durdur", function()
 	stopMove()
 	freeze()
+end)
+addButton("Araç Fling", "Aracı unut", function()
+	S.car = nil
+	report("Araç hafızadan silindi")
+end)
+
+task.spawn(function()
+	while gui.Parent do
+		task.wait(1)
+		local n = carName()
+		carLabel.Text = "Araç: " .. (n or "yok (arabaya bir kez bin)")
+	end
 end)
 
 --== FLING ==--
@@ -914,7 +963,7 @@ addButton("Ana", "Durum testi", function()
 	if m then
 		report((veh and "Araç: " or "Karakter: ") .. m:GetFullName())
 	else
-		report("Hareket parçası yok (araçta değilsin)")
+		report("Hareket parçası yok (arabaya bir kez bin)")
 	end
 end)
 
@@ -923,6 +972,15 @@ local moveConn = RunService.Stepped:Connect(function(_, dt)
 	local s = seat()
 	local m = s and (s.AssemblyRootPart or s) or hrp()
 	if not m then return end
+
+	if s then
+		local root = s.AssemblyRootPart or s
+		if S.car ~= root then
+			S.car = root
+			report("Araç hafızaya alındı")
+		end
+	end
+	if S.car and not S.car.Parent then S.car = nil end
 
 	if holdCar and not fly.on and not S.flingOn and not S.loopOn then
 		if holdPart ~= m then
@@ -966,6 +1024,7 @@ local moveConn = RunService.Stepped:Connect(function(_, dt)
 		if d then
 			vec += d * (veh and S.flingCarPower or S.flingPower) + Vector3.new(0, S.flingLift, 0)
 			moving = true
+			if veh then contactFling(m, S.flingCarPower) end
 		end
 	elseif S.loopOn then
 		local d = flingDir(m)
@@ -1078,6 +1137,8 @@ function stopAll()
 	tFlipA(true)
 	tFlipB(false)
 	tFlipB(true)
+	tContact(false)
+	tContact(true)
 	tFps(false)
 	tShadow(false)
 	tAmb(false)
@@ -1166,4 +1227,4 @@ makeDraggable(flyPanel, flyTitle)
 applyTheme()
 setMode("Oto")
 select("Ana")
-report("Hazır - hedef seç, sonra fırlat")
+report("Hazır - arabaya bir kez bin, sonra fırlat")
