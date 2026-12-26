@@ -25,7 +25,9 @@ local function button(text, parent, size, pos)
 	return b
 end
 
-local gui = make("ScreenGui", {Name = "BuzDock", ResetOnSpawn = false}, gui0)
+local gui = make("ScreenGui", {Name = "BuzDock", ResetOnSpawn = false, DisplayOrder = 50}, gui0)
+local fx = make("Folder", {Name = "BuzFX"}, workspace)
+
 local panel = make("Frame", {Size = UDim2.fromOffset(340, 250), Position = UDim2.new(0.5, -170, 0.5, -125), BackgroundColor3 = ICE, Active = true}, gui)
 round(panel, 22)
 local panelStroke = make("UIStroke", {Color = BLUE, Thickness = 2}, panel)
@@ -57,37 +59,24 @@ local currentTab, tabs, onSelect = nil, {}, {}
 local modeBtns = {}
 local hl2Recolor = function() end
 local stopAll
-local targetLabel, posLabel
+local targetLabel, posLabel, statusLabel
 
 local function lum(c) return 0.299*c.R + 0.587*c.G + 0.114*c.B end
 local function txtOn() return lum(theme.bg) < 0.5 and WHITE or INK end
 local function txtOnAccent() return lum(theme.accent) < 0.55 and WHITE or INK end
 
-local hl = Instance.new("Highlight")
-hl.FillTransparency = 0.65
-hl.OutlineTransparency = 0
-hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-hl.Enabled = false
-hl.Parent = gui
+local hl = make("Highlight", {FillTransparency = 0.65, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Enabled = false}, fx)
 
-local marker = Instance.new("Part")
-marker.Shape = Enum.PartType.Ball
-marker.Size = Vector3.new(2, 2, 2)
-marker.Anchored = true
-marker.CanCollide = false
-marker.CanQuery = false
-marker.CanTouch = false
-marker.CastShadow = false
-marker.Material = Enum.Material.Neon
-marker.Transparency = 1
-marker.Color = BLUE
-marker.Parent = workspace
+local marker = make("Part", {Shape = Enum.PartType.Ball, Size = Vector3.new(2, 2, 2), Anchored = true, CanCollide = false,
+	CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon, Transparency = 1, Color = BLUE}, workspace)
 
 --== DURUM ==--
-local S = {mode = "Oto", target = nil, pos = nil,
-	flingPower = 12000, flingCarPower = 14000, flingLift = 120,
-	loopSpeed = 600, loopPower = 200,
-	flingOn = false, loopOn = false, lock = false, autoTarget = false}
+local S = {mode = "Oto", target = nil, pos = nil, flingPower = 12000, flingCarPower = 14000, flingLift = 120,
+	loopSpeed = 600, loopPower = 200, flingOn = false, loopOn = false, lock = false, autoTarget = false, tpOffset = 8}
+local tlp = {on = false}
+local holdCar = false
+local holdPart, holdCF, hoverPart, hoverCF
+local noFlip = true
 
 local function char() return LP.Character end
 local function hrp()
@@ -120,12 +109,12 @@ local function targetPos()
 end
 local function flingDir(m)
 	local tp = targetPos()
-	local cam = workspace.CurrentCamera
 	if tp then
 		local d = tp - m.Position
-		if d.Magnitude >= 1 then return d.Unit end
+		if d.Magnitude >= 1 then return d.Unit, tp end
 	end
-	if cam then return cam.CFrame.LookVector end
+	local cam = workspace.CurrentCamera
+	if cam then return cam.CFrame.LookVector, nil end
 	return nil
 end
 local function isAlive(p)
@@ -151,12 +140,47 @@ local function setStand(v)
 	local h = hum()
 	if h then h.PlatformStand = v end
 end
-
 local function standForMove()
 	if not seat() then setStand(true) end
 end
+local function report(msg)
+	if statusLabel then statusLabel.Text = "Durum: " .. tostring(msg) end
+end
 
---== SEKME SİSTEMİ ==--
+--== TIKLAMA ==--
+local function onClick(btn, fn)
+	local pressed, startPos, startT, fired = false, nil, 0, false
+	local function fire()
+		if fired then return end
+		fired = true
+		local ok, err = pcall(fn)
+		if not ok then
+			report(err)
+			warn(err)
+		end
+		task.delay(0.2, function() fired = false end)
+	end
+	btn.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			pressed = true
+			startPos = i.Position
+			startT = os.clock()
+		end
+	end)
+	local function release(i)
+		if not pressed then return end
+		if i.UserInputType ~= Enum.UserInputType.Touch and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		pressed = false
+		if startPos and (i.Position - startPos).Magnitude <= 16 and os.clock() - startT < 2 then
+			fire()
+		end
+	end
+	btn.InputEnded:Connect(release)
+	btn.Activated:Connect(fire)
+	btn.MouseButton1Click:Connect(fire)
+end
+
+--== SEKME ==--
 local function select(name)
 	currentTab = name
 	for n, t in pairs(tabs) do
@@ -195,7 +219,7 @@ local function applyTheme()
 	end
 end
 
-local tabNames = {"Ana", "Araç Fling", "Fling", "Fly", "Loop", "ESP", "Target", "Hedef", "Görsel", "Ayar"}
+local tabNames = {"Ana", "Araç TLP", "Araç Fling", "Fling", "Fly", "Loop", "ESP", "Target", "Hedef", "Görsel", "Ayar"}
 for _, name in ipairs(tabNames) do
 	local page = make("ScrollingFrame", {Size = UDim2.new(1, 0, 1, -42), BackgroundTransparency = 1, BorderSizePixel = 0,
 		ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y}, body)
@@ -204,19 +228,18 @@ for _, name in ipairs(tabNames) do
 	btn.TextSize = 10
 	reg("bg", btn); reg("text", btn)
 	tabs[name] = {page = page, btn = btn}
-	btn.Activated:Connect(function() select(name) end)
+	onClick(btn, function() select(name) end)
 end
 
 local function addButton(tab, name, callback)
 	local b = button(name, tabs[tab].page, UDim2.new(1, -6, 0, 40))
 	reg("bg", b); reg("text", b)
-	b.Activated:Connect(callback)
+	onClick(b, callback)
 	return b
 end
 local function addLabel(tab, text)
 	local l = make("TextLabel", {Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Text = text,
-		TextColor3 = INK, Font = Enum.Font.GothamMedium, TextSize = 11, TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left}, tabs[tab].page)
+		TextColor3 = INK, Font = Enum.Font.GothamMedium, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left}, tabs[tab].page)
 	reg("text", l)
 	return l
 end
@@ -240,8 +263,7 @@ local function sliderIn(parent, name, min, max, def, callback, pos, size)
 	round(row, 12)
 	reg("bg", row)
 	local lbl = make("TextLabel", {Size = UDim2.new(1, -16, 0, 22), Position = UDim2.fromOffset(8, 4), BackgroundTransparency = 1,
-		Text = name .. ": " .. def, TextColor3 = INK, Font = Enum.Font.GothamBold, TextSize = 12,
-		TextXAlignment = Enum.TextXAlignment.Left}, row)
+		Text = name .. ": " .. def, TextColor3 = INK, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, row)
 	reg("text", lbl)
 	local track = make("Frame", {Size = UDim2.new(1, -16, 0, 16), Position = UDim2.new(0, 8, 1, -22), BackgroundColor3 = ICE}, row)
 	round(track, 8)
@@ -288,7 +310,7 @@ UIS.InputEnded:Connect(function(i)
 	end
 end)
 
---== MOD SEÇİCİ ==--
+--== MOD ==--
 local function setMode(m)
 	S.mode = m
 	for _, e in ipairs(modeBtns) do
@@ -307,7 +329,7 @@ local function addModeRow(tab)
 		b.TextSize = 11
 		reg("bg", b); reg("text", b)
 		table.insert(modeBtns, {btn = b, mode = m})
-		b.Activated:Connect(function() setMode(m) end)
+		onClick(b, function() setMode(m) end)
 	end
 end
 
@@ -362,7 +384,7 @@ local function refreshList()
 			if not isAlive(p) then b.BackgroundTransparency = 0.4 end
 			reg("bg", b); reg("text", b)
 			rows[p] = b
-			b.Activated:Connect(function() setTarget(p) end)
+			onClick(b, function() setTarget(p) end)
 		end
 	end
 	if n == 0 then
@@ -399,20 +421,54 @@ LP.CharacterAdded:Connect(function()
 	if S.target then hl.Adornee = S.target.Character end
 end)
 
---== FLING MOTORU ==--
+--== HAREKET ==--
+local function push(m, vec, dt, cframe)
+	if cframe or m.Anchored then
+		m.AssemblyLinearVelocity = Vector3.zero
+		m.CFrame = m.CFrame + vec * dt
+	else
+		m.AssemblyLinearVelocity = vec
+	end
+	m.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function upright(m)
+	local cf = m.CFrame
+	local look = cf.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, 1) end
+	m.CFrame = CFrame.lookAt(m.Position, m.Position + flat.Unit)
+end
+
 local function stopMove()
 	local m = resolveMover("Karakter")
 	if m then m.AssemblyLinearVelocity = Vector3.zero end
 	local v = resolveMover("Araç")
-	if v then v.AssemblyLinearVelocity = Vector3.zero end
+	if v then
+		v.AssemblyLinearVelocity = Vector3.zero
+		v.AssemblyAngularVelocity = Vector3.zero
+	end
 	local h = hum()
 	if h then h.PlatformStand = false end
+end
+
+local function freeze()
+	local m = resolveMover("Araç")
+	if not m then return end
+	m.AssemblyLinearVelocity = Vector3.zero
+	m.AssemblyAngularVelocity = Vector3.zero
+	local cf = m.CFrame
+	for _ = 1, 8 do
+		if not m.Parent then break end
+		m.CFrame = cf
+		RunService.Heartbeat:Wait()
+	end
 end
 
 local function burst(power, lift, dur)
 	local m, veh = resolveMover()
 	if not m then
-		warn("[Buz Dock] Araç modunda araçta değilsin ya da araç yok.")
+		report("Hareket edecek araç/karakter yok (mod: " .. S.mode .. ")")
 		return
 	end
 	local d = flingDir(m)
@@ -420,23 +476,105 @@ local function burst(power, lift, dur)
 	if not veh then standForMove() end
 	task.spawn(function()
 		local t0 = os.clock()
-		while os.clock() - t0 < (dur or 0.45) do
+		while os.clock() - t0 < (dur or 0.6) do
 			local mm, vv = resolveMover()
 			if not mm then break end
-			local dd = flingDir(mm)
+			local dd, tp = flingDir(mm)
 			if not dd then break end
-			mm.AssemblyLinearVelocity = dd * power + Vector3.new(0, lift, 0)
+			local dt = RunService.Heartbeat:Wait()
+			local vec = dd * power + Vector3.new(0, lift, 0)
+			if vv or mm.Anchored then
+				if tp then
+					local remain = (tp - mm.Position).Magnitude
+					if remain < 6 then break end
+					local len = math.min(vec.Magnitude * dt, remain)
+					mm.CFrame = mm.CFrame + vec.Unit * len
+				else
+					mm.CFrame = mm.CFrame + vec * dt
+				end
+				if vv and noFlip then upright(mm) end
+			else
+				mm.AssemblyLinearVelocity = vec
+			end
 			mm.AssemblyAngularVelocity = Vector3.zero
-			RunService.Heartbeat:Wait()
 		end
 		if not veh then setStand(false) end
+		if veh then freeze() end
 	end)
 end
 
-local tFling, tLoop, tLock
+--== TELEPORT ==--
+local function teleportToTarget()
+	local m = resolveMover("Araç")
+	if not m then
+		report("Araçta değilsin")
+		return false
+	end
+	local tp = targetPos()
+	if not tp then
+		report("Hedef yok")
+		return false
+	end
+	hoverPart = nil
+	hoverCF = nil
+	local dir = m.Position - tp
+	if dir.Magnitude < 1 then dir = Vector3.new(0, 0, 1) end
+	local pos = tp + dir.Unit * S.tpOffset + Vector3.new(0, 3, 0)
+	m.CFrame = CFrame.new(pos, Vector3.new(tp.X, pos.Y, tp.Z))
+	m.AssemblyLinearVelocity = Vector3.zero
+	m.AssemblyAngularVelocity = Vector3.zero
+	report("Işınlandı")
+	return true
+end
+
+local tFling, tLoop, tLock, tHold, tTlp, tFlipA, tFlipB
+
+--== ARAÇ TLP ==--
+addLabel("Araç TLP", "Araçla hedefe ışınlanır ve fırlatır. Mod otomatik olarak Araç yapılır.")
+addButton("Araç TLP", "Hedefe ışınlan", function()
+	setMode("Araç")
+	teleportToTarget()
+end)
+addButton("Araç TLP", "Işınlan + fırlat", function()
+	setMode("Araç")
+	if teleportToTarget() then
+		task.wait(0.1)
+		burst(S.flingCarPower, S.flingLift, 0.3)
+	end
+end)
+tTlp = addToggle("Araç TLP", "Işınlan + sürekli fling", function(on)
+	tlp.on = on
+	if on then
+		setMode("Araç")
+		task.spawn(function()
+			while tlp.on and gui.Parent do
+				if teleportToTarget() then
+					task.wait(0.08)
+					burst(S.flingCarPower, S.flingLift, 0.25)
+				end
+				task.wait(0.35)
+			end
+		end)
+	end
+end)
+tHold = addToggle("Araç TLP", "Aracı burada tut", function(on)
+	holdCar = on
+	holdPart = nil
+	holdCF = nil
+end)
+addSlider("Araç TLP", "Işınlanma mesafesi", 2, 30, S.tpOffset, function(v) S.tpOffset = v end)
+addButton("Araç TLP", "En yakın oyuncuya ışınlan", function()
+	local p = nearestPlayer()
+	if p then
+		setTarget(p)
+		setMode("Araç")
+		teleportToTarget()
+	end
+end)
+addButton("Araç TLP", "Hedefi temizle", function() setTarget(nil) end)
 
 --== ARAÇ FLING ==--
-addLabel("Araç Fling", "Araçta seçili hedefe doğru fırlatır. Mod Araç ise araba, Karakter ise yaya fırlatılır.")
+addLabel("Araç Fling", "Araçta seçili hedefe doğru fırlatır. Araç fırladıktan sonra yerinde kilitlenir.")
 addModeRow("Araç Fling")
 addButton("Araç Fling", "ARACI FIRLAT (tek atış)", function() burst(S.flingCarPower, S.flingLift) end)
 addButton("Araç Fling", "KARAKTERİ FIRLAT (tek atış)", function() burst(S.flingPower, S.flingLift) end)
@@ -444,13 +582,17 @@ tFling = addToggle("Araç Fling", "Sürekli fling", function(on)
 	S.flingOn = on
 	if on then standForMove() else stopMove() end
 end)
+tFlipA = addToggle("Araç Fling", "Takla önleyici", function(on) noFlip = on end, true)
 addSlider("Araç Fling", "Araç güç", 1000, 80000, S.flingCarPower, function(v) S.flingCarPower = v end)
 addSlider("Araç Fling", "Karakter güç", 1000, 80000, S.flingPower, function(v) S.flingPower = v end)
 addSlider("Araç Fling", "Yukarı itiş", 0, 2000, S.flingLift, function(v) S.flingLift = v end)
-addButton("Araç Fling", "Hareketi durdur", stopMove)
+addButton("Araç Fling", "Hareketi durdur", function()
+	stopMove()
+	freeze()
+end)
 
 --== FLING ==--
-addLabel("Fling", "Hedef yoksa kameranın baktığı yöne fırlatır.")
+addLabel("Fling", "Hedef yoksa kameranın baktığı yöne fırlatır. Fly açıkken de çalışır.")
 addModeRow("Fling")
 addButton("Fling", "Fırlat (tek atış)", function()
 	local _, veh = resolveMover()
@@ -460,6 +602,7 @@ addToggle("Fling", "Sürekli fling", function(on)
 	S.flingOn = on
 	if on then standForMove() else stopMove() end
 end)
+tFlipB = addToggle("Fling", "Takla önleyici", function(on) noFlip = on end, true)
 addSlider("Fling", "Karakter güç", 1000, 80000, S.flingPower, function(v) S.flingPower = v end)
 addSlider("Fling", "Araç güç", 1000, 80000, S.flingCarPower, function(v) S.flingCarPower = v end)
 addSlider("Fling", "Yukarı itiş", 0, 2000, S.flingLift, function(v) S.flingLift = v end)
@@ -473,6 +616,8 @@ local flyPanel, flyToggleBtn, flyTitle, flyClose, flyTabSpeedSet
 local function flyStop()
 	fly.on = false
 	held = {}
+	hoverPart = nil
+	hoverCF = nil
 	if flyToggleBtn then flyToggleBtn.Text = "Fly: KAPALI" end
 	setStand(false)
 end
@@ -515,7 +660,11 @@ local dRight = button("▶", grid, UDim2.fromOffset(58, 36), UDim2.fromOffset(12
 local dDown = button("▼", grid, UDim2.fromOffset(58, 36), UDim2.fromOffset(64, 80))
 for _, b in ipairs({dUp, dLeft, dStop, dRight, dDown}) do reg("bg", b); reg("text", b) end
 bindHold(dUp, "u"); bindHold(dLeft, "l"); bindHold(dRight, "r"); bindHold(dDown, "d")
-dStop.Activated:Connect(function() held = {} end)
+onClick(dStop, function()
+	held = {}
+	hoverPart = nil
+	hoverCF = nil
+end)
 
 local fwdRow = make("Frame", {Size = UDim2.new(0, 190, 0, 36), Position = UDim2.fromOffset(12, 160), BackgroundTransparency = 1}, flyPanel)
 local dFwd = button("İLERİ", fwdRow, UDim2.fromOffset(92, 36), UDim2.fromOffset(0, 0))
@@ -537,18 +686,21 @@ local function flyStart()
 	fly.on = true
 	flyPanel.Visible = true
 	flyToggleBtn.Text = "Fly: AÇIK"
+	hoverPart = nil
+	hoverCF = nil
 	standForMove()
+	report("Fly açık")
 end
 
-flyToggleBtn.Activated:Connect(function()
+onClick(flyToggleBtn, function()
 	if fly.on then flyStop() else flyStart() end
 end)
-flyClose.Activated:Connect(function()
+onClick(flyClose, function()
 	flyStop()
 	flyPanel.Visible = false
 end)
 
-addLabel("Fly", "Fly butonu mini paneli açar. Araçta arabayı, yaya karakteri uçurur. Yön tuşlarına basılı tut.")
+addLabel("Fly", "Fly butonu mini paneli açar. Araçta arabayı, yaya karakteri uçurur. Tuş bırakılınca havada asılı kalır.")
 addButton("Fly", "Fly panelini aç / kapat", function()
 	if flyPanel.Visible then
 		flyStop()
@@ -597,9 +749,9 @@ end
 local function newEsp(p)
 	local o = {}
 	o.box = make("BoxHandleAdornment", {Name = "BuzESPBox", Size = Vector3.new(4, 6, 2), AlwaysOnTop = true, ZIndex = 5,
-		Transparency = 0.35, Color3 = theme.accent, Adornee = nil}, gui)
+		Transparency = 0.35, Color3 = theme.accent, Adornee = nil}, fx)
 	o.bill = make("BillboardGui", {Name = "BuzESPTag", Size = UDim2.fromOffset(220, 40), AlwaysOnTop = true,
-		MaxDistance = 800, StudsOffset = Vector3.new(0, 3.4, 0), Adornee = nil}, gui)
+		MaxDistance = 800, StudsOffset = Vector3.new(0, 3.4, 0), Adornee = nil}, fx)
 	o.label = make("TextLabel", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
 		TextSize = 13, TextColor3 = theme.accent, TextStrokeTransparency = 0.35, TextStrokeColor3 = Color3.new(0,0,0),
 		Text = p.DisplayName}, o.bill)
@@ -645,7 +797,7 @@ local function scanVehicles()
 			if (root.Position - m.Position).Magnitude < 700 then
 				count += 1
 				local box = make("BoxHandleAdornment", {Name = "BuzVehESP", Size = Vector3.new(7, 5, 7), AlwaysOnTop = true,
-					ZIndex = 4, Transparency = 0.55, Color3 = GOLD, Adornee = root}, gui)
+					ZIndex = 4, Transparency = 0.55, Color3 = GOLD, Adornee = root}, fx)
 				table.insert(espVehBoxes, box)
 			end
 		end
@@ -745,69 +897,116 @@ end)
 addButton("Hedef", "Konumu temizle", clearPos)
 
 --== ANA ==--
+statusLabel = addLabel("Ana", "Durum: hazır")
 addButton("Ana", "Merhaba de (konsol)", function() print("Merhaba boss man") end)
 addButton("Ana", "Hedefe fırlat", function()
 	local _, veh = resolveMover()
 	burst(veh and S.flingCarPower or S.flingPower, S.flingLift)
 end)
 addButton("Ana", "Fly'ı aç", flyStart)
+addButton("Ana", "TLP'ye ışınlan", function()
+	setMode("Araç")
+	teleportToTarget()
+end)
 addButton("Ana", "Her şeyi durdur", function() stopAll() end)
+addButton("Ana", "Durum testi", function()
+	local m, veh = resolveMover()
+	if m then
+		report((veh and "Araç: " or "Karakter: ") .. m:GetFullName())
+	else
+		report("Hareket parçası yok (araçta değilsin)")
+	end
+end)
 
---== HAREKET DÖNGÜSÜ ==--
-local hbConn = RunService.Heartbeat:Connect(function()
-	if fly.on then
-		local s = seat()
-		local m = s and (s.AssemblyRootPart or s) or hrp()
-		if m then
-			local cam = workspace.CurrentCamera
-			local dir = Vector3.zero
-			if cam then
-				local cf = cam.CFrame
-				if held.f then dir += cf.LookVector end
-				if held.b then dir -= cf.LookVector end
-				if held.r then dir += cf.RightVector end
-				if held.l then dir -= cf.RightVector end
-			end
-			if held.u then dir += Vector3.new(0, 1, 0) end
-			if held.d then dir -= Vector3.new(0, 1, 0) end
-			if dir.Magnitude > 0 then
-				m.AssemblyLinearVelocity = dir.Unit * fly.speed
-			else
-				m.AssemblyLinearVelocity = Vector3.zero
-			end
-			m.AssemblyAngularVelocity = Vector3.zero
-			if s then
-				local h = hum()
-				if h and h.PlatformStand then h.PlatformStand = false end
-			else
-				setStand(true)
-			end
+--== DÖNGÜ ==--
+local moveConn = RunService.Stepped:Connect(function(_, dt)
+	local s = seat()
+	local m = s and (s.AssemblyRootPart or s) or hrp()
+	if not m then return end
+
+	if holdCar and not fly.on and not S.flingOn and not S.loopOn then
+		if holdPart ~= m then
+			holdPart = m
+			holdCF = m.CFrame
 		end
-	elseif S.flingOn then
-		local m, veh = resolveMover()
-		if m then
-			if not veh then standForMove() end
-			local d = flingDir(m)
-			if d then
-				m.AssemblyLinearVelocity = d * (veh and S.flingCarPower or S.flingPower) + Vector3.new(0, S.flingLift, 0)
-				m.AssemblyAngularVelocity = Vector3.zero
-			end
+		if holdCF then
+			m.CFrame = holdCF
+			m.AssemblyLinearVelocity = Vector3.zero
+			m.AssemblyAngularVelocity = Vector3.zero
+		end
+		return
+	end
+	holdPart = nil
+	holdCF = nil
+
+	local veh = s ~= nil
+	local vec = Vector3.zero
+	local moving = false
+
+	if fly.on then
+		local cam = workspace.CurrentCamera
+		local dir = Vector3.zero
+		if cam then
+			local cf = cam.CFrame
+			if held.f then dir += cf.LookVector end
+			if held.b then dir -= cf.LookVector end
+			if held.r then dir += cf.RightVector end
+			if held.l then dir -= cf.RightVector end
+		end
+		if held.u then dir += Vector3.new(0, 1, 0) end
+		if held.d then dir -= Vector3.new(0, 1, 0) end
+		if dir.Magnitude > 0 then
+			vec += dir.Unit * fly.speed
+			moving = true
+		end
+	end
+
+	if S.flingOn then
+		local d = flingDir(m)
+		if d then
+			vec += d * (veh and S.flingCarPower or S.flingPower) + Vector3.new(0, S.flingLift, 0)
+			moving = true
 		end
 	elseif S.loopOn then
-		local m, veh = resolveMover()
-		if m then
-			if not veh then standForMove() end
-			local d = flingDir(m)
-			if d then
-				m.AssemblyLinearVelocity = d * S.loopSpeed + Vector3.new(0, S.loopPower, 0)
-				if S.lock then
-					local tp = targetPos()
-					if tp then
-						m.CFrame = CFrame.lookAt(m.Position, Vector3.new(tp.X, m.Position.Y, tp.Z))
-					end
+		local d = flingDir(m)
+		if d then
+			vec += d * S.loopSpeed + Vector3.new(0, S.loopPower, 0)
+			moving = true
+			if S.lock then
+				local tp = targetPos()
+				if tp then
+					m.CFrame = CFrame.lookAt(m.Position, Vector3.new(tp.X, m.Position.Y, tp.Z))
 				end
 			end
 		end
+	end
+
+	if moving then
+		hoverPart = nil
+		hoverCF = nil
+		if not veh then
+			standForMove()
+		else
+			local h = hum()
+			if h and h.PlatformStand then h.PlatformStand = false end
+		end
+		push(m, vec, dt, veh)
+		if veh and noFlip then upright(m) end
+	elseif fly.on then
+		if hoverPart ~= m or not hoverCF then
+			hoverPart = m
+			hoverCF = m.CFrame
+			if veh and noFlip then
+				upright(m)
+				hoverCF = m.CFrame
+			end
+		end
+		m.CFrame = hoverCF
+		m.AssemblyLinearVelocity = Vector3.zero
+		m.AssemblyAngularVelocity = Vector3.zero
+	else
+		hoverPart = nil
+		hoverCF = nil
 	end
 end)
 
@@ -873,6 +1072,12 @@ function stopAll()
 	tFling(false)
 	tLoop(false)
 	tLock(false)
+	tHold(false)
+	tTlp(false)
+	tFlipA(false)
+	tFlipA(true)
+	tFlipB(false)
+	tFlipB(true)
 	tFps(false)
 	tShadow(false)
 	tAmb(false)
@@ -899,6 +1104,7 @@ function stopAll()
 	esp.on = false
 	esp.veh = false
 	stopMove()
+	report("Sıfırlandı")
 end
 
 local function shutdown()
@@ -908,7 +1114,7 @@ local function shutdown()
 	Lighting.Ambient = ambient
 	theme.accent = BLUE
 	theme.bg = ICE
-	if hbConn then hbConn:Disconnect() end
+	if moveConn then moveConn:Disconnect() end
 	if gui then gui:Destroy() end
 end
 
@@ -916,15 +1122,16 @@ addButton("Ayar", "Menüyü kapat", shutdown)
 gui.Destroying:Connect(function()
 	drag = nil
 	if targetConn then targetConn:Disconnect() end
-	if hbConn then hbConn:Disconnect() end
+	if moveConn then moveConn:Disconnect() end
 	if hl and hl.Parent then hl:Destroy() end
 	if marker and marker.Parent then marker:Destroy() end
+	if fx and fx.Parent then fx:Destroy() end
 	for _, o in pairs(espObjs) do destroyEsp(o) end
 end)
 
 --== SÜRÜKLEME ==--
 local open = true
-mini.Activated:Connect(function()
+onClick(mini, function()
 	open = not open
 	body.Visible = open
 	panel.Size = UDim2.fromOffset(340, open and 250 or 44)
@@ -947,7 +1154,10 @@ local function makeDraggable(frame, handle)
 	local c2 = UIS.InputEnded:Connect(function(i)
 		if i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = nil end
 	end)
-	gui.Destroying:Connect(function() c1:Disconnect(); c2:Disconnect() end)
+	gui.Destroying:Connect(function()
+		c1:Disconnect()
+		c2:Disconnect()
+	end)
 end
 makeDraggable(panel, title)
 makeDraggable(flyPanel, flyTitle)
@@ -956,3 +1166,4 @@ makeDraggable(flyPanel, flyTitle)
 applyTheme()
 setMode("Oto")
 select("Ana")
+report("Hazır - hedef seç, sonra fırlat")
